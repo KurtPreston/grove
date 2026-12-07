@@ -62,9 +62,21 @@ type Result struct {
 	ShellUpdated []string // shell-integration files refreshed, if any
 }
 
+// Check resolves the target release and reports whether an update is available
+// without downloading or modifying any files.
+func Check(opts Options) (Result, error) {
+	c, opts := newClient(opts)
+	return c.check(opts)
+}
+
 // Run resolves the target release and, unless we are already on it, downloads,
 // verifies, and installs it over the running binary.
 func Run(opts Options) (Result, error) {
+	c, opts := newClient(opts)
+	return c.run(opts)
+}
+
+func newClient(opts Options) (*client, Options) {
 	if opts.Repo == "" {
 		opts.Repo = envOr("GROVE_REPO", DefaultRepo)
 	}
@@ -76,7 +88,7 @@ func Run(opts Options) (Result, error) {
 		dlBase: defaultDownloadBase,
 		http:   &http.Client{Timeout: 5 * time.Minute},
 	}
-	return c.run(opts)
+	return c, opts
 }
 
 // client carries the resolved endpoints and HTTP client for one run. binaryPath
@@ -89,7 +101,7 @@ type client struct {
 	binaryPath string
 }
 
-func (c *client) run(opts Options) (Result, error) {
+func (c *client) check(opts Options) (Result, error) {
 	res := Result{FromVersion: opts.CurrentVersion}
 
 	tag := opts.TargetVersion
@@ -101,11 +113,16 @@ func (c *client) run(opts Options) (Result, error) {
 		tag = latest
 	}
 	res.ToVersion = tag
+	res.UpToDate = !opts.Force && sameVersion(opts.CurrentVersion, tag)
+	return res, nil
+}
 
-	if !opts.Force && sameVersion(opts.CurrentVersion, tag) {
-		res.UpToDate = true
-		return res, nil
+func (c *client) run(opts Options) (Result, error) {
+	res, err := c.check(opts)
+	if err != nil || res.UpToDate {
+		return res, err
 	}
+	tag := res.ToVersion
 
 	if !supportedPlatform() {
 		return res, fmt.Errorf("no prebuilt grove for %s (releases ship linux/darwin on amd64/arm64)", platform())

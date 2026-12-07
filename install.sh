@@ -104,6 +104,17 @@ for f in grove.bash grove.fish grove-completion.bash grove-completion.zsh grove-
   [ -f "$tmp/shell/$f" ] && install -m 0644 "$tmp/shell/$f" "$sharedir/$f"
 done
 
+# Register grove with sup (personal updater).
+supdir="${XDG_CONFIG_HOME:-$HOME/.config}/sup/tools.d"
+mkdir -p "$supdir"
+cat <<'EOF' > "$supdir/grove.json"
+{
+  "name": "grove",
+  "check": "grove update --check",
+  "update": "grove update"
+}
+EOF
+
 case ":$PATH:" in
   *":$bindir:"*) ;;
   *) echo "WARNING: $bindir is not on your PATH; add it so 'grove' is found." ;;

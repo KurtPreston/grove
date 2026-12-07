@@ -77,6 +77,33 @@ func TestClientLatestTagNoReleases(t *testing.T) {
 	}
 }
 
+func TestClientCheckReportsStatusWithoutDownloading(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/"+testRepo+"/releases/latest" {
+			http.Redirect(w, r, "/"+testRepo+"/releases/tag/v0.5.0", http.StatusFound)
+			return
+		}
+		t.Errorf("unexpected request during Check: %s", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := testClient(srv, filepath.Join(t.TempDir(), "grove"))
+
+	res, err := c.check(Options{CurrentVersion: "0.4.0"})
+	if err != nil {
+		t.Fatalf("check failed: %v", err)
+	}
+	if res.UpToDate || res.ToVersion != "v0.5.0" {
+		t.Fatalf("expected update to v0.5.0, got %+v", res)
+	}
+
+	res2, err := c.check(Options{CurrentVersion: "0.5.0"})
+	if err != nil || !res2.UpToDate {
+		t.Fatalf("expected up-to-date, got %+v err=%v", res2, err)
+	}
+}
+
 func TestChecksumFor(t *testing.T) {
 	sums := "abc123  grove_linux_amd64.tar.gz\n" +
 		"def456 *grove_darwin_arm64.tar.gz\n" +
