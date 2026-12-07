@@ -422,7 +422,34 @@ func cmdVersion() {
 // release (see internal/selfupdate). --force reinstalls even when already
 // current; GROVE_VERSION / GROVE_REPO mirror install.sh to pin the tag or source.
 func cmdUpdate(args []string) {
-	_, force := popForce(args)
+	rest, force := popForce(args)
+	checkOnly := false
+	for _, a := range rest {
+		if a == "--check" {
+			checkOnly = true
+		}
+	}
+
+	if checkOnly {
+		if version == "dev" && !force {
+			fmt.Println("dev build")
+			os.Exit(2)
+		}
+		res, err := selfupdate.Check(selfupdate.Options{
+			CurrentVersion: version,
+			Force:          force,
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		if res.UpToDate {
+			os.Exit(1)
+		}
+		fmt.Printf("%s -> %s\n", displayVer(res.FromVersion), displayVer(res.ToVersion))
+		return
+	}
+
 	res, err := selfupdate.Run(selfupdate.Options{
 		CurrentVersion: version,
 		Force:          force,
