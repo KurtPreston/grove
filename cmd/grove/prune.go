@@ -35,6 +35,10 @@ func cmdPrune(args []string) {
 	if err != nil {
 		ui.Die(err.Error())
 	}
+	args, minAge, minAgeLabel, err := resolvePruneMinAge(args, cfg)
+	if err != nil {
+		ui.Die(err.Error())
+	}
 	args, force := popForce(args)
 	dry, keepBranches, includeClosed, remote := false, false, false, remoteAsk
 	for _, a := range args {
@@ -85,6 +89,9 @@ func cmdPrune(args []string) {
 	if stale > 0 {
 		in.staleCutoff = now.Add(-stale)
 	}
+	if minAge > 0 {
+		in.minAgeCutoff = now.Add(-minAge)
+	}
 	if cfg.ForgeEnabled() {
 		in.forgeMerged = in.forgeMergedBranches()
 	}
@@ -98,7 +105,15 @@ func cmdPrune(args []string) {
 	done := runParallel(len(wts), statusWorkers(), func(i int) {
 		w := wts[i]
 		if r := in.reason(w); r != "" {
-			results[i] = &pruneCandidate{w.Branch, w.Path, r, !p.WorktreeClean(w.Path)}
+			young, age := in.isTooNew(w.Path)
+			results[i] = &pruneCandidate{
+				branch:   w.Branch,
+				path:     w.Path,
+				reason:   r,
+				dirty:    !p.WorktreeClean(w.Path),
+				young:    young,
+				youngAge: age,
+			}
 		}
 	})
 
@@ -111,6 +126,7 @@ func cmdPrune(args []string) {
 		}
 	}
 	remove, kept := splitPruneCandidates(candidates, force)
+	remove, keptYoung := splitRecentCandidates(remove, force)
 
 	// Plan branch deletions too, unless asked to keep every ref
 	var locals, origins []pruneCandidate
@@ -129,6 +145,12 @@ func cmdPrune(args []string) {
 		ui.Warn(warn)
 		for _, c := range kept {
 			printPruneCandidate(c, ui.Yellow+"local changes"+ui.Reset)
+		}
+	}
+	if len(keptYoung) > 0 {
+		ui.Warn(fmt.Sprintf("Kept because created within %s (re-run with --force or --min-age 0 to remove):", minAgeLabel))
+		for _, c := range keptYoung {
+			printPruneCandidate(c, fmt.Sprintf("%screated %s ago%s", ui.Yellow, formatRecentAge(c.youngAge), ui.Reset))
 		}
 	}
 	if len(remove)+len(locals)+len(origins) == 0 {
@@ -155,6 +177,8 @@ func cmdPrune(args []string) {
 			if c.dirty {
 				dirtyCount++
 				note = ui.Yellow + "local changes will be discarded" + ui.Reset
+			} else if c.young {
+				note = fmt.Sprintf("%screated %s ago%s", ui.Yellow, formatRecentAge(c.youngAge), ui.Reset)
 			}
 			printPruneCandidate(c, note)
 		}
@@ -321,6 +345,8 @@ func deleteOriginBranches(p *project.Project, branches []pruneCandidate) {
 type pruneCandidate struct {
 	branch, path, reason string
 	dirty                bool
+	young                bool
+	youngAge             time.Duration
 }
 
 // splitPruneCandidates separates the candidates prune removes from the ones it
@@ -367,8 +393,9 @@ type pruneInputs struct {
 	pulls       *pullHeads           // fetched pull request heads; nil when that check is off
 	partial     bool
 	originNames []string  // nil for all; otherwise only local-related origin names
-	now         time.Time // reference clock for formatting stale commit ages
-	staleCutoff time.Time // commits older than this are stale when non-zero
+	now          time.Time // reference clock for formatting stale commit ages
+	staleCutoff  time.Time // commits older than this are stale when non-zero
+	minAgeCutoff time.Time // worktrees created after this are kept when non-zero
 }
 
 // reason returns why a worktree is a prune candidate ("merged", "squashed",

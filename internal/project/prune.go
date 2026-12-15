@@ -2,11 +2,26 @@ package project
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// WorktreeCreatedAt returns when the worktree at wtPath was created, using the
+// mtime of its .git file (written once by `git worktree add` and untouched by
+// normal git operations). Falls back to wtPath's own mtime if .git is missing.
+func WorktreeCreatedAt(wtPath string) (time.Time, bool) {
+	if info, err := os.Stat(filepath.Join(wtPath, ".git")); err == nil {
+		return info.ModTime(), true
+	}
+	if info, err := os.Stat(wtPath); err == nil {
+		return info.ModTime(), true
+	}
+	return time.Time{}, false
+}
 
 // CommitTime returns the committer timestamp of rev, or (zero, false) if rev
 // cannot be resolved.

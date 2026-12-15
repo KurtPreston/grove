@@ -36,7 +36,7 @@ var completeFlags = map[string][]string{
 	"switch": {"--force", "-f", "--from", "--no-fetch", "--sparse", "--full"},
 	"sw":     {"--force", "-f", "--from", "--no-fetch", "--sparse", "--full"},
 	"path":   {"--from", "--no-fetch", "--sparse", "--full"},
-	"prune":  {"--dry-run", "-n", "--force", "-f", "--keep-branches", "--closed", "--remote", "--no-remote", "--scope", "--stale"},
+	"prune":  {"--dry-run", "-n", "--force", "-f", "--keep-branches", "--closed", "--remote", "--no-remote", "--scope", "--stale", "--min-age"},
 	"rm":     {"--force", "-f"},
 	"remove": {"--force", "-f"},
 	"list":   {"--porcelain", "-t", "--time", "--no-status"},
@@ -69,6 +69,14 @@ func cmdComplete(args []string) {
 		}
 		if strings.HasPrefix(cur, "--stale=") {
 			printCompleteFiltered([]string{"--stale=7d", "--stale=14d", "--stale=30d"}, cur)
+			return
+		}
+		if prior[len(prior)-1] == "--min-age" {
+			printCompleteFiltered([]string{"12h", "24h", "7d"}, cur)
+			return
+		}
+		if strings.HasPrefix(cur, "--min-age=") {
+			printCompleteFiltered([]string{"--min-age=12h", "--min-age=24h", "--min-age=7d"}, cur)
 			return
 		}
 	}

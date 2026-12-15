@@ -140,6 +140,10 @@ type PruneConfig struct {
 	// Scope limits fetching and origin candidates to local-related branches
 	// when set to "local". Omitted means "all".
 	Scope *string `json:"scope,omitempty"`
+	// MinAge preserves worktrees created more recently than this duration
+	// (e.g. "12h", "1d") unless --force or --min-age=0 is passed. Omitted or
+	// "0" disables the guard.
+	MinAge *string `json:"minAge,omitempty"`
 	// DetectSquash enables patch-equivalence detection of squash/rebase merges
 	// (branches whose tip is not an ancestor of origin/default). Defaults to true
 	// when nil.
