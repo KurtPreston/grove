@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"grove/internal/color"
 	"grove/internal/config"
@@ -27,6 +28,10 @@ func cmdPrune(args []string) {
 	p := mustResolve()
 	cfg := loadCfg(p)
 	args, scope, err := resolvePruneScope(args, cfg)
+	if err != nil {
+		ui.Die(err.Error())
+	}
+	args, stale, err := resolvePruneStale(args)
 	if err != nil {
 		ui.Die(err.Error())
 	}
@@ -67,11 +72,16 @@ func cmdPrune(args []string) {
 
 	wts, _ := p.Worktrees()
 	cwd := mustGetwd()
+	now := time.Now()
 	in := pruneInputs{
 		p: p, def: def, cwd: cwd, cfg: cfg, partial: partial,
 		merged:      mergedBranches(p, "origin/"+def),
 		pulls:       pulls,
 		originNames: originNames,
+		now:         now,
+	}
+	if stale > 0 {
+		in.staleCutoff = now.Add(-stale)
 	}
 	if cfg.ForgeEnabled() {
 		in.forgeMerged = in.forgeMergedBranches()
@@ -107,7 +117,11 @@ func cmdPrune(args []string) {
 	}
 
 	if len(kept) > 0 {
-		ui.Warn("Merged, but kept because of local changes (commit or stash them, or re-run with --force to discard):")
+		warn := "Merged, but kept because of local changes (commit or stash them, or re-run with --force to discard):"
+		if hasStaleCandidate(kept) {
+			warn = "Kept because of local changes (commit or stash them, or re-run with --force to discard):"
+		}
+		ui.Warn(warn)
 		for _, c := range kept {
 			printPruneCandidate(c, ui.Yellow+"local changes"+ui.Reset)
 		}
@@ -121,8 +135,14 @@ func cmdPrune(args []string) {
 	dirtyCount := 0
 	if len(remove) > 0 {
 		header := "The following worktrees are merged (their branches are deleted too):"
+		if hasStaleCandidate(remove) {
+			header = "The following worktrees will be removed (their branches are deleted too):"
+		}
 		if keepBranches {
 			header = "The following worktrees are merged (branch refs are kept):"
+			if hasStaleCandidate(remove) {
+				header = "The following worktrees will be removed (branch refs are kept):"
+			}
 		}
 		ui.Log(header)
 		for _, c := range remove {
@@ -137,7 +157,11 @@ func cmdPrune(args []string) {
 
 	// List the other branch refs going away, locally and on origin
 	if others := withoutWorktreeBranches(locals, remove); len(others) > 0 {
-		ui.Log("The following other local branches are merged:")
+		header := "The following other local branches are merged:"
+		if hasStaleCandidate(others) {
+			header = "The following other local branches will be deleted:"
+		}
+		ui.Log(header)
 		for _, c := range others {
 			printPruneCandidate(c, "")
 		}
@@ -336,22 +360,36 @@ type pruneInputs struct {
 	forgeMerged map[string][]forgePR // head branch -> its merged PRs, per the forge
 	pulls       *pullHeads           // fetched pull request heads; nil when that check is off
 	partial     bool
-	originNames []string // nil for all; otherwise only local-related origin names
+	originNames []string  // nil for all; otherwise only local-related origin names
+	now         time.Time // reference clock for formatting stale commit ages
+	staleCutoff time.Time // commits older than this are stale when non-zero
 }
 
 // reason returns why a worktree is a prune candidate ("merged", "squashed",
-// "forge", "pr #N", or "subject"), or "" when it should be kept. A worktree is never a
-// candidate when it is bare, is on the default or a protected branch, or is the
-// current directory. Detached worktrees are judged by their HEAD commit (see
-// detachedReason).
+// "forge", "pr #N", "subject", or "stale (<age>)"), or "" when it should be
+// kept. A worktree is never a candidate when it is bare, is on the default or a
+// protected branch, or is the current directory. Detached worktrees are judged
+// by their HEAD commit (see detachedReason).
 func (in pruneInputs) reason(w project.Worktree) string {
 	if w.Path == "" || w.Bare || w.Path == in.cwd {
 		return ""
 	}
 	if w.Branch == "" {
-		return in.detachedReason(w, "origin/"+in.def)
+		if r := in.detachedReason(w, "origin/"+in.def); r != "" {
+			return r
+		}
+		if w.Detached && w.Head != "" {
+			return in.staleReason(w.Head)
+		}
+		return ""
 	}
-	return in.refReason(w.Branch, w.Branch, in.merged[w.Branch])
+	if w.Branch == in.def || in.cfg.PruneProtected(w.Branch) {
+		return ""
+	}
+	if r := in.refReason(w.Branch, w.Branch, in.merged[w.Branch]); r != "" {
+		return r
+	}
+	return in.staleReason(w.Branch)
 }
 
 // refReason classifies one branch, named name and resolved through ref (the
@@ -422,10 +460,15 @@ func (in pruneInputs) localBranchCandidates(wts []project.Worktree, remove []pru
 	}
 	reasons := make([]string, len(names))
 	done := runParallel(len(names), statusWorkers(), func(i int) {
-		if r, ok := removed[names[i]]; ok {
+		name := names[i]
+		if r, ok := removed[name]; ok {
 			reasons[i] = r
-		} else {
-			reasons[i] = in.refReason(names[i], names[i], in.merged[names[i]])
+		} else if name != in.def && !in.cfg.PruneProtected(name) {
+			if r := in.refReason(name, name, in.merged[name]); r != "" {
+				reasons[i] = r
+			} else {
+				reasons[i] = in.staleReason(name)
+			}
 		}
 	})
 	return collectBranchCandidates(names, reasons, done, "")
