@@ -36,7 +36,7 @@ var completeFlags = map[string][]string{
 	"switch": {"--force", "-f", "--from", "--no-fetch", "--sparse", "--full"},
 	"sw":     {"--force", "-f", "--from", "--no-fetch", "--sparse", "--full"},
 	"path":   {"--from", "--no-fetch", "--sparse", "--full"},
-	"prune":  {"--dry-run", "-n", "--force", "-f", "--keep-branches", "--remote", "--no-remote", "--scope"},
+	"prune":  {"--dry-run", "-n", "--force", "-f", "--keep-branches", "--closed", "--remote", "--no-remote", "--scope"},
 	"rm":     {"--force", "-f"},
 	"remove": {"--force", "-f"},
 	"list":   {"--porcelain", "-t", "--time", "--no-status"},
@@ -125,7 +125,7 @@ func parseCompleteWords(words []string) (cmd string, argIdx int, positional []st
 			i += 2
 			continue
 		}
-		if w == "--force" || w == "-f" || w == "--dry-run" || w == "-n" || w == "--porcelain" || w == "-t" || w == "--time" || w == "--no-fetch" || w == "--full" {
+		if w == "--force" || w == "-f" || w == "--dry-run" || w == "-n" || w == "--closed" || w == "--porcelain" || w == "-t" || w == "--time" || w == "--no-fetch" || w == "--full" {
 			i++
 			continue
 		}

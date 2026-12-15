@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"os/exec"
 	"strconv"
+	"strings"
 
 	"grove/internal/project"
 	"grove/internal/ui"
 )
 
-// forgePR is a merged pull request as the forge reports it.
+// forgePR is a pull request as the forge reports it.
 type forgePR struct {
 	Number      int    `json:"number"`
+	State       string `json:"state"`
 	HeadRefName string `json:"headRefName"`
 	HeadRefOid  string `json:"headRefOid"`
 }
@@ -21,9 +23,27 @@ type forgePR struct {
 // branches; local branches are looked up by name, so their age doesn't matter.
 const forgeRecentLimit = "200"
 
-// forgeBranchLimit caps the merged pull requests looked up per branch name,
-// which more than one request can reuse.
+// forgeBranchLimit caps the pull requests looked up per branch name, which
+// more than one request can reuse.
 const forgeBranchLimit = "20"
+
+// resolveForgeRepo returns the GitHub owner/repo slug and checks that gh is on
+// PATH, warning once with label if either prerequisite is unavailable.
+func (in pruneInputs) resolveForgeRepo(label string) (string, bool) {
+	repo := in.cfg.ForgeRepo()
+	if repo == "" {
+		repo = in.p.OriginRepoSlug()
+	}
+	if repo == "" {
+		ui.Warn(label + ": could not determine origin repo; skipping forge check.")
+		return "", false
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		ui.Warn(label + ": gh not found on PATH; skipping forge check.")
+		return "", false
+	}
+	return repo, true
+}
 
 // forgeMergedBranches maps each head-branch name to its merged pull requests,
 // according to the forge (via gh), counting only requests merged into the
@@ -36,16 +56,8 @@ const forgeBranchLimit = "20"
 // git-only detection.
 func (in pruneInputs) forgeMergedBranches() map[string][]forgePR {
 	p, names := in.p, in.forgeLookupNames()
-	repo := in.cfg.ForgeRepo()
-	if repo == "" {
-		repo = p.OriginRepoSlug()
-	}
-	if repo == "" {
-		ui.Warn("prune.forge: could not determine origin repo; skipping forge check.")
-		return nil
-	}
-	if _, err := exec.LookPath("gh"); err != nil {
-		ui.Warn("prune.forge: gh not found on PATH; skipping forge check.")
+	repo, ok := in.resolveForgeRepo("prune.forge")
+	if !ok {
 		return nil
 	}
 
@@ -80,6 +92,81 @@ func (in pruneInputs) forgeMergedBranches() map[string][]forgePR {
 	addForgePRs(merged, named)
 	fetchForgeHeads(p, named)
 	return merged
+}
+
+// forgeClosedBranches maps each local branch name to its closed (unmerged) pull
+// requests, excluding any branch that currently has an open pull request.
+func (in pruneInputs) forgeClosedBranches() map[string][]forgePR {
+	repo, ok := in.resolveForgeRepo("prune --closed")
+	if !ok {
+		return nil
+	}
+
+	// Only local branches are candidates for --closed; origin is left alone
+	var names []string
+	for _, name := range in.p.LocalBranches() {
+		if name == "HEAD" || name == in.def || in.cfg.PruneProtected(name) || in.merged[name] {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+
+	// Query all states per branch so an active open PR shields the branch
+	byName := make([][]forgePR, len(names))
+	failed := make([]bool, len(names))
+	done := runParallel(len(names), statusWorkers(), func(i int) {
+		prs, err := ghBranchPRs(repo, names[i])
+		byName[i], failed[i] = prs, err != nil
+	})
+
+	closed := map[string][]forgePR{}
+	var toFetch []forgePR
+	failures := 0
+	for i, name := range names {
+		<-done[i]
+		if failed[i] {
+			failures++
+			continue
+		}
+		hasOpen := false
+		var closedPRs []forgePR
+		for _, pr := range byName[i] {
+			if pr.State == "OPEN" {
+				hasOpen = true
+				break
+			} else if pr.State == "CLOSED" {
+				closedPRs = append(closedPRs, pr)
+			}
+		}
+		if !hasOpen && len(closedPRs) > 0 {
+			closed[name] = closedPRs
+			toFetch = append(toFetch, closedPRs...)
+		}
+	}
+	if failures > 0 {
+		ui.Warn(fmt.Sprintf("prune --closed: looking up %d %s failed; skipping them.", failures, plural(failures, "branch")))
+	}
+	fetchForgeHeads(in.p, toFetch)
+	return closed
+}
+
+// ghBranchPRs lists pull requests in any state for head branch name on repo.
+func ghBranchPRs(repo, name string) ([]forgePR, error) {
+	args := []string{"pr", "list", "--repo", repo, "--state", "all",
+		"--head", name, "--limit", forgeBranchLimit,
+		"--json", "number,state,headRefName,headRefOid"}
+	out, err := exec.Command("gh", args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("'gh pr list' failed")
+	}
+	var prs []forgePR
+	if err := json.Unmarshal(out, &prs); err != nil {
+		return nil, fmt.Errorf("could not parse gh output")
+	}
+	return prs, nil
 }
 
 // ghMergedPRs lists pull requests merged into base on repo, narrowed by extra
@@ -166,4 +253,28 @@ func (in pruneInputs) forgeReason(name, ref string) string {
 		}
 	}
 	return ""
+}
+
+// closedReason reports "closed #N" when --closed is active and ref's tip sits
+// inside a closed (unmerged) pull request for branch name, with no open pull
+// request on that branch. Commits added locally after the PR was closed are
+// never discarded.
+func (in pruneInputs) closedReason(name, ref string) string {
+	for _, pr := range in.forgeClosed[name] {
+		if pr.HeadRefOid != "" && in.p.CommitMerged(ref, pr.HeadRefOid) {
+			return fmt.Sprintf("closed #%d", pr.Number)
+		}
+	}
+	return ""
+}
+
+// hasClosedCandidate reports whether any candidate in cands matched a closed
+// (unmerged) pull request, so headers avoid calling them "merged".
+func hasClosedCandidate(cands []pruneCandidate) bool {
+	for _, c := range cands {
+		if strings.HasPrefix(c.reason, "closed #") {
+			return true
+		}
+	}
+	return false
 }
