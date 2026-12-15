@@ -54,6 +54,10 @@
           "default": "all",
           "description": "Limit fetching and origin candidates to branches sharing local branch names or tracked by local branches on origin, plus fetching the default branch (local), or scan all origin branches (all, default). Local scope skips tags and the global pull request mirror, including cached pull heads, but keeps normal merge/squash detection and deletion confirmations. Overridden by --scope."
         },
+        "minAge": {
+          "type": "string",
+          "description": "Preserve worktrees created more recently than this duration (e.g. \"12h\", \"1d\", \"30m\") unless --force or --min-age 0 is passed. Uses the worktree's .git file mtime so brand-new worktrees with no commits yet are not pruned as merged. Omitted or \"0\" disables the guard. Overridden by --min-age."
+        },
         "protect": {
           "type": "array",
           "description": "Branch-name globs prune never removes or deletes, locally or on origin (default: [\"main\", \"master\", \"develop\", \"staging\", \"release*\"]). The default branch is always protected.",
