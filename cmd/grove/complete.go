@@ -36,7 +36,7 @@ var completeFlags = map[string][]string{
 	"switch": {"--force", "-f", "--from", "--no-fetch", "--sparse", "--full"},
 	"sw":     {"--force", "-f", "--from", "--no-fetch", "--sparse", "--full"},
 	"path":   {"--from", "--no-fetch", "--sparse", "--full"},
-	"prune":  {"--dry-run", "-n", "--force", "-f", "--keep-branches", "--closed", "--remote", "--no-remote", "--scope"},
+	"prune":  {"--dry-run", "-n", "--force", "-f", "--keep-branches", "--closed", "--remote", "--no-remote", "--scope", "--stale"},
 	"rm":     {"--force", "-f"},
 	"remove": {"--force", "-f"},
 	"list":   {"--porcelain", "-t", "--time", "--no-status"},
@@ -61,6 +61,14 @@ func cmdComplete(args []string) {
 		}
 		if strings.HasPrefix(cur, "--scope=") {
 			printCompleteFiltered([]string{"--scope=local", "--scope=all"}, cur)
+			return
+		}
+		if prior[len(prior)-1] == "--stale" {
+			printCompleteFiltered([]string{"7d", "14d", "30d"}, cur)
+			return
+		}
+		if strings.HasPrefix(cur, "--stale=") {
+			printCompleteFiltered([]string{"--stale=7d", "--stale=14d", "--stale=30d"}, cur)
 			return
 		}
 	}
@@ -121,7 +129,7 @@ func parseCompleteWords(words []string) (cmd string, argIdx int, positional []st
 	i := 0
 	for i < len(words) {
 		w := words[i]
-		if w == "--from" || w == "--sparse" || w == "--scope" {
+		if w == "--from" || w == "--sparse" || w == "--scope" || w == "--stale" {
 			i += 2
 			continue
 		}

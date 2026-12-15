@@ -3,8 +3,24 @@ package project
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
+
+// CommitTime returns the committer timestamp of rev, or (zero, false) if rev
+// cannot be resolved.
+func (p *Project) CommitTime(rev string) (time.Time, bool) {
+	out, err := GitOut(p.Base, "--git-dir=.", "log", "-1", "--format=%ct", rev)
+	if err != nil {
+		return time.Time{}, false
+	}
+	sec, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(sec, 0), true
+}
 
 // LocalOriginBranches returns origin branch names related to local heads:
 // same-named branches and any differently named upstreams on origin.

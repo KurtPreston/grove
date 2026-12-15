@@ -94,6 +94,11 @@ func TestCompletePruneScope(t *testing.T) {
 		{[]string{"prune", "--scope=a"}, "--scope=all"},
 		{[]string{"prune", "--scope", "local", "--dr"}, "--dry-run"},
 		{[]string{"prune", "--cl"}, "--closed"},
+		{[]string{"prune", "--st"}, "--stale"},
+		{[]string{"prune", "--stale", ""}, "7d\n14d\n30d"},
+		{[]string{"prune", "--stale", "1"}, "14d"},
+		{[]string{"prune", "--stale=3"}, "--stale=30d"},
+		{[]string{"prune", "--stale", "14d", "--dr"}, "--dry-run"},
 	} {
 		if got := captureComplete(t, t.TempDir(), tc.args...); got != tc.want {
 			t.Errorf("completion %v = %q, want %q", tc.args, got, tc.want)
