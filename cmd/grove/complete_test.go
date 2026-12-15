@@ -93,6 +93,7 @@ func TestCompletePruneScope(t *testing.T) {
 		{[]string{"prune", "--scope", "l"}, "local"},
 		{[]string{"prune", "--scope=a"}, "--scope=all"},
 		{[]string{"prune", "--scope", "local", "--dr"}, "--dry-run"},
+		{[]string{"prune", "--cl"}, "--closed"},
 		{[]string{"prune", "--st"}, "--stale"},
 		{[]string{"prune", "--stale", ""}, "7d\n14d\n30d"},
 		{[]string{"prune", "--stale", "1"}, "14d"},

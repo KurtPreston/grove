@@ -36,13 +36,15 @@ func cmdPrune(args []string) {
 		ui.Die(err.Error())
 	}
 	args, force := popForce(args)
-	dry, keepBranches, remote := false, false, remoteAsk
+	dry, keepBranches, includeClosed, remote := false, false, false, remoteAsk
 	for _, a := range args {
 		switch a {
 		case "--dry-run", "-n":
 			dry = true
 		case "--keep-branches":
 			keepBranches = true
+		case "--closed":
+			includeClosed = true
 		case "--remote":
 			remote = remoteYes
 		case "--no-remote":
@@ -86,6 +88,9 @@ func cmdPrune(args []string) {
 	if cfg.ForgeEnabled() {
 		in.forgeMerged = in.forgeMergedBranches()
 	}
+	if includeClosed {
+		in.forgeClosed = in.forgeClosedBranches()
+	}
 
 	// Classify every worktree in parallel; each check may run git (squash
 	// detection, status), which is slow on large repos.
@@ -118,7 +123,7 @@ func cmdPrune(args []string) {
 
 	if len(kept) > 0 {
 		warn := "Merged, but kept because of local changes (commit or stash them, or re-run with --force to discard):"
-		if hasStaleCandidate(kept) {
+		if hasClosedCandidate(kept) || hasStaleCandidate(kept) {
 			warn = "Kept because of local changes (commit or stash them, or re-run with --force to discard):"
 		}
 		ui.Warn(warn)
@@ -135,12 +140,12 @@ func cmdPrune(args []string) {
 	dirtyCount := 0
 	if len(remove) > 0 {
 		header := "The following worktrees are merged (their branches are deleted too):"
-		if hasStaleCandidate(remove) {
+		if hasClosedCandidate(remove) || hasStaleCandidate(remove) {
 			header = "The following worktrees will be removed (their branches are deleted too):"
 		}
 		if keepBranches {
 			header = "The following worktrees are merged (branch refs are kept):"
-			if hasStaleCandidate(remove) {
+			if hasClosedCandidate(remove) || hasStaleCandidate(remove) {
 				header = "The following worktrees will be removed (branch refs are kept):"
 			}
 		}
@@ -158,7 +163,7 @@ func cmdPrune(args []string) {
 	// List the other branch refs going away, locally and on origin
 	if others := withoutWorktreeBranches(locals, remove); len(others) > 0 {
 		header := "The following other local branches are merged:"
-		if hasStaleCandidate(others) {
+		if hasClosedCandidate(others) || hasStaleCandidate(others) {
 			header = "The following other local branches will be deleted:"
 		}
 		ui.Log(header)
@@ -358,6 +363,7 @@ type pruneInputs struct {
 	cfg         config.Config
 	merged      map[string]bool      // branches whose tips are ancestors of origin/<def>
 	forgeMerged map[string][]forgePR // head branch -> its merged PRs, per the forge
+	forgeClosed map[string][]forgePR // head branch -> its closed PRs when --closed is set
 	pulls       *pullHeads           // fetched pull request heads; nil when that check is off
 	partial     bool
 	originNames []string  // nil for all; otherwise only local-related origin names
@@ -366,10 +372,10 @@ type pruneInputs struct {
 }
 
 // reason returns why a worktree is a prune candidate ("merged", "squashed",
-// "forge", "pr #N", "subject", or "stale (<age>)"), or "" when it should be
-// kept. A worktree is never a candidate when it is bare, is on the default or a
-// protected branch, or is the current directory. Detached worktrees are judged
-// by their HEAD commit (see detachedReason).
+// "forge", "pr #N", "subject", "closed #N", or "stale (<age>)"), or "" when it
+// should be kept. A worktree is never a candidate when it is bare, is on the
+// default or a protected branch, or is the current directory. Detached
+// worktrees are judged by their HEAD commit (see detachedReason).
 func (in pruneInputs) reason(w project.Worktree) string {
 	if w.Path == "" || w.Bare || w.Path == in.cwd {
 		return ""
@@ -387,6 +393,9 @@ func (in pruneInputs) reason(w project.Worktree) string {
 		return ""
 	}
 	if r := in.refReason(w.Branch, w.Branch, in.merged[w.Branch]); r != "" {
+		return r
+	}
+	if r := in.closedReason(w.Branch, w.Branch); r != "" {
 		return r
 	}
 	return in.staleReason(w.Branch)
@@ -465,6 +474,8 @@ func (in pruneInputs) localBranchCandidates(wts []project.Worktree, remove []pru
 			reasons[i] = r
 		} else if name != in.def && !in.cfg.PruneProtected(name) {
 			if r := in.refReason(name, name, in.merged[name]); r != "" {
+				reasons[i] = r
+			} else if r := in.closedReason(name, name); r != "" {
 				reasons[i] = r
 			} else {
 				reasons[i] = in.staleReason(name)

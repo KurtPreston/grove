@@ -139,7 +139,7 @@ for when and why to enable the recipe.
 | `grove path BRANCH [--from REF] [--no-fetch] [--sparse PATHS \| --full]` | Resolve (creating if needed) BRANCH's worktree, fast-forwarding an existing one to its upstream, and print its absolute path to stdout |
 | `grove tmux` | Attach the project's tmux session, building a window for every worktree |
 | `grove list` / `ls [-t] [--porcelain] [--no-status]` | List worktrees with each branch's last commit time and a `*` for local changes; `-t` orders newest first; `--porcelain` prints `branch<TAB>path`; `--no-status` skips the local-changes check (see [Listing large repos](#listing-large-repos)) |
-| `grove prune [--dry-run] [--force] [--keep-branches] [--remote \| --no-remote] [--scope local\|all] [--stale DURATION]` | Remove worktrees whose branches are merged, including squash/rebase merges and detached worktrees whose commits landed, and delete merged branches locally and on `origin` (see [Prune detection](#prune-detection)); never-pushed branches are left alone. A worktree with local changes is kept unless `--force`/`-f` is passed. `--scope local` limits fetching and origin checks to local-related branches. `--stale DURATION` (e.g. `14d`, `2w`, `48h`) also prunes local worktrees and branches whose last commit is older than `DURATION` without touching `origin`. `--keep-branches` removes only worktrees. `--remote`/`--no-remote` answer the `origin` prompt up front. `--dry-run`/`-n` lists candidates without removing anything |
+| `grove prune [--dry-run] [--force] [--keep-branches] [--closed] [--remote \| --no-remote] [--scope local\|all] [--stale DURATION]` | Remove worktrees whose branches are merged, including squash/rebase merges and detached worktrees whose commits landed, and delete merged branches locally and on `origin` (see [Prune detection](#prune-detection)); never-pushed branches are left alone. A worktree with local changes is kept unless `--force`/`-f` is passed. `--scope local` limits fetching and origin checks to local-related branches. `--closed` also prunes local worktrees and branches whose pull request was closed without merging (via `gh`, without touching `origin`). `--stale DURATION` (e.g. `14d`, `2w`, `48h`) also prunes local worktrees and branches whose last commit is older than `DURATION` without touching `origin`. `--keep-branches` removes only worktrees. `--remote`/`--no-remote` answer the `origin` prompt up front. `--dry-run`/`-n` lists candidates without removing anything |
 | `grove rm BRANCH [--force]` | Remove a single worktree (keeps the branch ref); `--force` discards local changes |
 | `grove color BRANCH` | Print the deterministic color for a branch |
 | `grove launch` / `here [DIR]` | Run the `onOpen` recipes for `DIR` (or cwd) without a worktree — from the project's `grove.json` inside a grove project, otherwise from the user-level config (see [Launching any folder](#launching-any-folder)) |
@@ -614,6 +614,11 @@ candidate when its branch is:
   squash-merged, even if the request gained more commits after the branch was
   last fetched or was superseded by a later request (on by default; see below);
 - **forge** — matched to a merged pull request reported by the forge (opt-in);
+- **closed #N** — when `--closed` is passed, matched via `gh` to a closed
+  (unmerged) pull request whose head contains the branch's tip, provided the
+  branch has no open pull request. Closed-PR worktrees still keep local changes
+  unless `--force` is passed, respect `prune.protect`, and never delete
+  unmerged branches from `origin`;
 - **stale (&lt;age&gt;)** — when `--stale DURATION` (e.g. `14d`, `2w`, `48h`) is
   passed, any local worktree (including detached worktrees) or local branch
   whose tip commit is older than `DURATION`. Stale worktrees still keep local
